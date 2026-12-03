@@ -1,0 +1,20 @@
+{
+  "name": "ais-asm-api",
+  "version": "1.0.0",
+  "description": "AIS ASM backend for the SAAB R60 transponder: REST API to send addressed/broadcast messages to vessels and monitor AIS traffic",
+  "type": "module",
+  "private": true,
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js",
+    "test": "node --test"
+  },
+  "dependencies": {
+    "dotenv": "^16.4.5",
+    "express": "^4.21.2",
+    "mssql": "^11.0.1"
+  }
+}

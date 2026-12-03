@@ -1,0 +1,1092 @@
+{
+  "openapi": "3.0.3",
+  "info": {
+    "title": "AIS ASM API",
+    "version": "1.0.0",
+    "description": "REST API for sending Application-Specific Messages (ASM) and safety text to vessels through a SAAB R60 AIS transponder.\n\n**Warning:** a successful `POST /api/messages` causes a real VHF radio transmission. Use `\"dryRun\": true` to test. Transmission is blocked until `enable_transmission` is set to `true` in the station config."
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:3000",
+      "description": "Default local address (change host/port to match your deployment)"
+    }
+  ],
+  "security": [
+    {
+      "ApiKeyAuth": []
+    }
+  ],
+  "tags": [
+    {
+      "name": "Messages",
+      "description": "Send messages to vessels and read history"
+    },
+    {
+      "name": "Vessels",
+      "description": "Vessels seen on AIS"
+    },
+    {
+      "name": "Station",
+      "description": "R60 link, status and settings"
+    },
+    {
+      "name": "Tools",
+      "description": "Utilities"
+    }
+  ],
+  "paths": {
+    "/health": {
+      "get": {
+        "tags": [
+          "Station"
+        ],
+        "summary": "Liveness probe (no API key needed)",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Service is up",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ok": {
+                      "type": "boolean",
+                      "example": true
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/messages": {
+      "post": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "Send a message to a vessel (or broadcast)",
+        "description": "Builds the `!AIABM` / `!AIBBM` sentence(s) and sends them to the R60. `201` means the sentence(s) were handed to the R60; check `GET /api/acks` for the delivery acknowledgement. With `dryRun: true` nothing is transmitted and the response is `200`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMessageRequest"
+              },
+              "examples": {
+                "addressedText": {
+                  "summary": "Addressed safety text (Type 12)",
+                  "value": {
+                    "type": 12,
+                    "destinationMmsi": "419001342",
+                    "text": "PROCEED TO PILOT STATION"
+                  }
+                },
+                "broadcastText": {
+                  "summary": "Broadcast safety text (Type 14)",
+                  "value": {
+                    "type": 14,
+                    "text": "NAV HAZARD IN CHANNEL"
+                  }
+                },
+                "addressedAsm": {
+                  "summary": "Addressed ASM (Type 6), test DAC",
+                  "value": {
+                    "type": 6,
+                    "destinationMmsi": "419001342",
+                    "dac": 0,
+                    "fi": 0,
+                    "text": "TESTING"
+                  }
+                },
+                "broadcastAsm": {
+                  "summary": "Broadcast ASM (Type 8)",
+                  "value": {
+                    "type": 8,
+                    "dac": 1,
+                    "fi": 0,
+                    "text": "WEATHER STORM GALE"
+                  }
+                },
+                "dryRun": {
+                  "summary": "Dry run (build and log only, no transmission)",
+                  "value": {
+                    "type": 12,
+                    "destinationMmsi": "419001342",
+                    "text": "TEST",
+                    "dryRun": true
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Transmitted to the R60",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendMessageResponse"
+                }
+              }
+            }
+          },
+          "200": {
+            "description": "Dry run: built and logged, not transmitted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SendMessageResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "description": "Transmission lock is on (`TX_LOCKED`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Socket error part-way through sending (`TX_FAILED`). `details` says how many sentences went out.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Not connected to the R60 (`R60_NOT_CONNECTED`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "Message history (received, transmitted and dry-run)",
+        "parameters": [
+          {
+            "name": "mmsi",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only messages from this MMSI"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 500
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StoredMessage"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/acks": {
+      "get": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "Delivery acknowledgements (`$AIABK`) from the R60",
+        "description": "Delivery acknowledgements (`$AIABK`) from the R60. Each one carries `sentMessageId`, the `id` returned when you sent the message, so you can tell which message was acknowledged. Held in memory (latest 100) and also saved to the database with direction `ACK`.",
+        "parameters": [
+          {
+            "name": "mmsi",
+            "in": "query",
+            "schema": {
+              "type": "string"
+            },
+            "description": "Only acknowledgements for this destination MMSI"
+          },
+          {
+            "name": "sentId",
+            "in": "query",
+            "schema": {
+              "type": "integer"
+            },
+            "description": "Only acknowledgements for the message whose send response had this `id`"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "acks": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Ack"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/vessels": {
+      "get": {
+        "tags": [
+          "Vessels"
+        ],
+        "summary": "Vessels recorded in the database",
+        "parameters": [
+          {
+            "name": "active",
+            "in": "query",
+            "schema": {
+              "type": "boolean"
+            },
+            "description": "`true` = only vessels heard since the API started"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Vessel list",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "count": {
+                      "type": "integer"
+                    },
+                    "vessels": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Vessel"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/traffic": {
+      "get": {
+        "tags": [
+          "Vessels"
+        ],
+        "summary": "Latest decoded AIS traffic (live monitor)",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Newest first",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "traffic": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "additionalProperties": true
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/status": {
+      "get": {
+        "tags": [
+          "Station"
+        ],
+        "summary": "R60 link, station MMSI, TX state and receive counters",
+        "responses": {
+          "200": {
+            "description": "Current status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Status"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/r60/connect": {
+      "post": {
+        "tags": [
+          "Station"
+        ],
+        "summary": "Connect to the R60 (it also auto-reconnects)",
+        "responses": {
+          "200": {
+            "description": "Link state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/R60Link"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/r60/disconnect": {
+      "post": {
+        "tags": [
+          "Station"
+        ],
+        "summary": "Disconnect from the R60",
+        "responses": {
+          "200": {
+            "description": "Link state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/R60Link"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/config": {
+      "get": {
+        "tags": [
+          "Station"
+        ],
+        "summary": "Read station settings",
+        "responses": {
+          "200": {
+            "description": "Current settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Config"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "Station"
+        ],
+        "summary": "Change station settings (including the TX safety lock)",
+        "description": "Send only the keys you want to change. Setting `enable_transmission` to `true` allows real radio transmissions.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfigPatch"
+              },
+              "example": {
+                "enable_transmission": true
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "config": {
+                      "$ref": "#/components/schemas/Config"
+                    },
+                    "reconnectRequired": {
+                      "type": "boolean",
+                      "description": "True if the IP/port changed while connected; call connect again"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          }
+        }
+      }
+    },
+    "/api/decode": {
+      "post": {
+        "tags": [
+          "Tools"
+        ],
+        "summary": "Decode a pasted single-sentence AIS NMEA sentence",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "sentence"
+                ],
+                "properties": {
+                  "sentence": {
+                    "type": "string",
+                    "example": "!AIVDM,1,1,,A,15M67FC000G?ufbE`FepT@3n00Sa,0*5C"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Decoded (or a note that it is a multipart fragment)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "additionalProperties": true
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/ValidationError"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "422": {
+            "description": "Checksum or format error (`DECODE_FAILED`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/inbox": {
+      "get": {
+        "tags": [
+          "Messages"
+        ],
+        "summary": "Replies from vessels addressed to this station",
+        "description": "Messages (Type 6 addressed ASM or Type 12 addressed safety text) that a vessel sent to this base station, oldest first. Poll this endpoint: remember `nextSinceId` from each response and send it as `sinceId` next time, so you only get new replies. Replies are saved in the database, so they survive an API restart.",
+        "parameters": [
+          {
+            "name": "sinceId",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 0,
+              "minimum": 0
+            },
+            "description": "Only messages with an id greater than this"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "default": 50,
+              "minimum": 1,
+              "maximum": 200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "New replies",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "stationMmsi": {
+                      "type": "string",
+                      "example": "4194425"
+                    },
+                    "messages": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/StoredMessage"
+                      }
+                    },
+                    "nextSinceId": {
+                      "type": "integer",
+                      "description": "Pass this as sinceId on your next call"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "503": {
+            "description": "Station MMSI not set (`STATION_MMSI_UNKNOWN`)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "ApiKeyAuth": {
+        "type": "apiKey",
+        "in": "header",
+        "name": "x-api-key",
+        "description": "The API_KEY from the server's .env. `Authorization: Bearer <key>` also works."
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Missing or invalid API key (`UNAUTHORIZED`)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ValidationError": {
+        "description": "Invalid input (`INVALID_TYPE`, `INVALID_DESTINATION`, `INVALID_FIELD`, `INVALID_TEXT`, `TEXT_TOO_LONG`, `INVALID_QUERY`, `INVALID_SETTING`, ...)",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string",
+                "example": "TX_LOCKED"
+              },
+              "message": {
+                "type": "string"
+              },
+              "details": {
+                "type": "object",
+                "additionalProperties": true
+              }
+            }
+          }
+        }
+      },
+      "SendMessageRequest": {
+        "type": "object",
+        "required": [
+          "type",
+          "text"
+        ],
+        "properties": {
+          "type": {
+            "type": "integer",
+            "enum": [
+              6,
+              8,
+              12,
+              14
+            ],
+            "description": "6 = addressed ASM, 8 = broadcast ASM, 12 = addressed safety text, 14 = broadcast safety text"
+          },
+          "destinationMmsi": {
+            "type": "string",
+            "pattern": "^[0-9]{1,9}$",
+            "description": "Required for types 6 and 12. Must not be the station's own MMSI.",
+            "example": "419001342"
+          },
+          "dac": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 1023,
+            "default": 1,
+            "description": "Designated Area Code (types 6 and 8). 0 = test, 1 = international."
+          },
+          "fi": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 63,
+            "default": 0,
+            "description": "Function Identifier (types 6 and 8)"
+          },
+          "text": {
+            "type": "string",
+            "description": "Upper-cased; characters outside the AIS 6-bit set become spaces. Max 100 chars (types 6, 8), 156 (type 12), 161 (type 14).",
+            "example": "PROCEED TO PILOT STATION"
+          },
+          "dryRun": {
+            "type": "boolean",
+            "default": false,
+            "description": "Build and log the message without transmitting"
+          }
+        }
+      },
+      "SendMessageResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer",
+            "nullable": true,
+            "description": "History record id (null if the database write failed)"
+          },
+          "type": {
+            "type": "integer"
+          },
+          "typeName": {
+            "type": "string"
+          },
+          "destinationMmsi": {
+            "type": "string",
+            "nullable": true
+          },
+          "dac": {
+            "type": "integer",
+            "nullable": true
+          },
+          "fi": {
+            "type": "integer",
+            "nullable": true
+          },
+          "text": {
+            "type": "string",
+            "description": "Text as actually encoded"
+          },
+          "replacedCharacters": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Characters that were not in the AIS charset and became spaces"
+          },
+          "sequenceId": {
+            "type": "integer",
+            "description": "Sequential message identifier (0-3); matches the acknowledgement"
+          },
+          "sentences": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "example": [
+              "!AIABM,1,1,0,419001342,1,12,@B?3554PD?P@9<?DPCD1D9?>,0*29"
+            ]
+          },
+          "totalSentences": {
+            "type": "integer"
+          },
+          "payloadBits": {
+            "type": "integer"
+          },
+          "transmitted": {
+            "type": "boolean"
+          },
+          "dryRun": {
+            "type": "boolean"
+          },
+          "logged": {
+            "type": "boolean",
+            "description": "False if the message could not be saved to the database. The send itself is unaffected."
+          },
+          "logError": {
+            "type": "string",
+            "description": "Present when logged is false: why the database write failed"
+          }
+        }
+      },
+      "StoredMessage": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "integer"
+          },
+          "time": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string",
+            "enum": [
+              "RX",
+              "TX",
+              "DRYRUN",
+              "ACK"
+            ]
+          },
+          "sourceMmsi": {
+            "type": "string"
+          },
+          "destinationMmsi": {
+            "type": "string",
+            "nullable": true
+          },
+          "messageType": {
+            "type": "integer",
+            "nullable": true
+          },
+          "formatter": {
+            "type": "string",
+            "nullable": true
+          },
+          "dac": {
+            "type": "integer",
+            "nullable": true
+          },
+          "fi": {
+            "type": "integer",
+            "nullable": true
+          },
+          "text": {
+            "type": "string",
+            "nullable": true
+          },
+          "decoded": {
+            "type": "object",
+            "nullable": true,
+            "additionalProperties": true
+          }
+        }
+      },
+      "Ack": {
+        "type": "object",
+        "properties": {
+          "receivedAt": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "destinationMmsi": {
+            "type": "string"
+          },
+          "channel": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "integer",
+            "description": "AIS message type that was acknowledged (6, 8, 12 or 14)"
+          },
+          "sequenceId": {
+            "type": "integer"
+          },
+          "ackType": {
+            "type": "integer",
+            "description": "0 = received by addressed unit, 1 = broadcast but no acknowledgement, 2 = could not be broadcast, 3 = broadcast cancelled, 4 = late acknowledgement"
+          },
+          "meaning": {
+            "type": "string"
+          },
+          "raw": {
+            "type": "string"
+          },
+          "sentMessageId": {
+            "type": "integer",
+            "nullable": true,
+            "description": "The `id` from the send response this acknowledgement belongs to (null if it cannot be matched, for example after an API restart)"
+          }
+        }
+      },
+      "Vessel": {
+        "type": "object",
+        "properties": {
+          "mmsi": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string",
+            "nullable": true
+          },
+          "firstSeen": {
+            "type": "string"
+          },
+          "lastSeen": {
+            "type": "string"
+          },
+          "messageCount": {
+            "type": "integer"
+          },
+          "activeThisSession": {
+            "type": "boolean"
+          },
+          "baseStation": {
+            "type": "boolean"
+          }
+        }
+      },
+      "R60Link": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          },
+          "port": {
+            "type": "integer"
+          },
+          "connected": {
+            "type": "boolean"
+          }
+        }
+      },
+      "Status": {
+        "type": "object",
+        "properties": {
+          "stationMmsi": {
+            "type": "string",
+            "nullable": true
+          },
+          "r60": {
+            "$ref": "#/components/schemas/R60Link"
+          },
+          "transmission": {
+            "type": "object",
+            "properties": {
+              "enabled": {
+                "type": "boolean"
+              },
+              "channel": {
+                "type": "string"
+              },
+              "format": {
+                "type": "string"
+              }
+            }
+          },
+          "receive": {
+            "type": "object",
+            "properties": {
+              "sentences": {
+                "type": "integer"
+              },
+              "decodeErrors": {
+                "type": "integer"
+              },
+              "lastReceivedAt": {
+                "type": "string",
+                "nullable": true
+              },
+              "activeVessels": {
+                "type": "integer"
+              },
+              "baseStations": {
+                "type": "integer"
+              }
+            }
+          }
+        }
+      },
+      "Config": {
+        "type": "object",
+        "properties": {
+          "r60_ip": {
+            "type": "string",
+            "example": "192.168.73.73"
+          },
+          "r60_port": {
+            "type": "integer",
+            "example": 8030
+          },
+          "local_mmsi": {
+            "type": "string",
+            "example": "004194425"
+          },
+          "enable_transmission": {
+            "type": "boolean",
+            "description": "The TX safety lock. false = sends are refused."
+          },
+          "ais_channel": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "AB"
+            ]
+          },
+          "fragment_size": {
+            "type": "integer",
+            "minimum": 10,
+            "maximum": 52
+          },
+          "abm_format": {
+            "type": "string",
+            "enum": [
+              "iec",
+              "legacy"
+            ],
+            "description": "iec = IEC 61162-1 compliant sentences; legacy = identical to the old Python tool"
+          },
+          "auto_connect": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ConfigPatch": {
+        "type": "object",
+        "description": "Any subset of the Config keys",
+        "additionalProperties": false,
+        "properties": {
+          "r60_ip": {
+            "type": "string"
+          },
+          "r60_port": {
+            "type": "integer"
+          },
+          "local_mmsi": {
+            "type": "string"
+          },
+          "enable_transmission": {
+            "type": "boolean"
+          },
+          "ais_channel": {
+            "type": "string",
+            "enum": [
+              "A",
+              "B",
+              "AB"
+            ]
+          },
+          "fragment_size": {
+            "type": "integer"
+          },
+          "abm_format": {
+            "type": "string",
+            "enum": [
+              "iec",
+              "legacy"
+            ]
+          },
+          "auto_connect": {
+            "type": "boolean"
+          }
+        }
+      }
+    }
+  }
+}

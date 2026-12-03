@@ -1,0 +1,10 @@
+{
+    "r60_ip": "192.168.73.73",
+    "r60_port": 8030,
+    "local_mmsi": "004194425",
+    "enable_transmission": false,
+    "ais_channel": "A",
+    "fragment_size": 48,
+    "abm_format": "iec",
+    "auto_connect": true
+}

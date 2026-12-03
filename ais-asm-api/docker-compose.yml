@@ -1,0 +1,18 @@
+services:
+  ais-asm-api:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "3000:3000"
+    # HOST is 0.0.0.0 inside the container, so API_KEY is mandatory (set it in .env).
+    env_file: .env
+    environment:
+      HOST: 0.0.0.0
+      CONFIG_FILE: /data/station_config.json
+      # Inside Docker, "localhost" is the container. Use the real hostname/IP of your SQL Server
+      # (for a named instance such as Shakthi\MSSQLSERVER01, set DB_SERVER to that string).
+    volumes:
+      - ais-data:/data
+
+volumes:
+  ais-data:
